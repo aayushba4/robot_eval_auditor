@@ -1,5 +1,5 @@
 google-genai
-huggingface_hub
+huggingface_hub>=1.0
 python-dotenv
 pandas
 requests
