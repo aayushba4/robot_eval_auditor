@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Robot Eval · Manual inspection</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:26px 4vw;max-width:1440px;background:#f3f5f2;color:#172d29;font:16px/1.45 system-ui}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{border-bottom:1px solid #cdd8d3;padding-bottom:20px}
+strong{font-size:19px;letter-spacing:-.5px}
+progress{accent-color:#087664;width:130px;height:8px}
+main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(360px,1fr);gap:3vw;margin-top:30px}
+section{min-width:0}
+code,small,footer{color:#45615c;font-size:14px}
+code{background:#dae8e1;padding:5px 9px;border-radius:5px}
+h1{font-size:clamp(22px,2vw,32px);line-height:1.25;letter-spacing:-.6px;overflow-wrap:anywhere}
+video{width:100%;height:clamp(280px,54vh,700px);background:#101918;border-radius:12px}
+form,article{padding:24px;border:1px solid #dbe3dd;border-radius:16px;background:white}
+label,b,summary{display:block;font-size:14px;font-weight:600}
+input,textarea,select,button{font:inherit;color:inherit;border:1px solid #c8d3ce;border-radius:8px;padding:10px;background:white}
+textarea,select,input{display:block;width:100%;margin:7px 0 16px;font-weight:400;font-size:16px}
+textarea{resize:vertical}
+button,summary,#scores label{cursor:pointer}
+button{font-weight:600;font-size:14px}
+button:hover,#scores label:hover{border-color:#087664}
+.primary{background:#076955;color:white;border:0;padding:14px 20px}
+form button{width:100%}
+button:disabled{opacity:.5}
+#scores{margin:10px 0 20px;display:grid;gap:5px}
+#scores label{display:flex;align-items:center;gap:14px;border:1px solid #dbe3dd;border-radius:8px;padding:7px 12px;font-weight:450}
+#scores label:has(:checked){background:#e0f4eb;border-color:#087664}
+#scores input{width:auto;margin:0;accent-color:#087664}
+details{margin:16px 0}
+summary{color:#076955;padding:4px 0}
+details label{margin-top:12px}
+article{margin-top:28px}
+pre{overflow:auto;line-height:1.8;font-size:15px}
+#err{color:#982914}
+[hidden]{display:none}
+@media(max-width:840px){main{grid-template-columns:1fr}progress{display:none}video{height:40vh}form{padding:18px}}
+</style>
+<header><strong>Robot Eval <small> / Inspection</small></strong>
+<div class="row"><progress id="bar"></progress><span id="count"></span></div></header>
+<p id="err" role="alert"></p>
+<main hidden>
+<section>
+<code id="uid"></code>
+<h1 id="task"></h1>
+<video controls playsinline preload="metadata"></video>
+<footer><button id="replay">↻ Replay</button><span id="meta"></span></footer>
+</section>
+<form>
+<b id="rubric">Completion score</b>
+<div id="scores" role="radiogroup" aria-labelledby="rubric"></div>
+<label>Observable evidence<textarea name="evidence" required rows="3" placeholder="What did you see the robot do?"></textarea></label>
+<label>Failure type<select name="failure" required></select></label>
+<details><summary>+ Uncertainty and provenance (optional)</summary>
+<label>Uncertainty<input name="uncertainty"></label>
+<label>Provenance<input name="provenance"></label></details>
+<button class="primary">Save and Next →</button>
+<small id="status" role="status"></small>
+</form>
+</main>
+<article hidden><h1>Review complete</h1>
+<p>Your judgments are saved. Comparing reveals the reference scores and exports the summary to notes/inspection.md.</p>
+<button class="primary" id="compare">Compare scores and export</button>
+<pre></pre></article>
+<script>
+const $ = selector => document.querySelector(selector)
+const form = $('form'), video = $('video')
+let draft
+for (const [i,text] of ['No success','Minimal progress','Partial completion','Near completion','Perfect completion'].entries()) {
+  const label = document.createElement('label')
+  label.innerHTML = '<input type="radio" name="score" required value="'+(i+1)+'"><b>'+(i+1)+'</b>'+text
+  $('#scores').append(label)
+}
+async function request(path, data) {
+  const options = data ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)} : {}
+  const res = await fetch(path,options)
+  if (!res.ok) throw Error('Request failed')
+  return res.json()
+}
+function render(s) {
+  $('#bar').max = s.total
+  $('#bar').value = s.done
+  $('#count').textContent = s.done+' / '+s.total+' saved'
+  video.pause()
+  $('main').hidden = !s.id
+  $('article').hidden = !!s.id
+  if (!s.id) return
+  form.reset()
+  $('details').open = false
+  $('#status').textContent = ''
+  $('#uid').textContent = s.id
+  $('#task').textContent = s.task
+  video.src = '/clips/'+s.id+'.mp4'
+  $('#meta').textContent = (s.seconds ?? '—')+' s  ·  '+(s.bytes/1e6).toFixed(2)+' MB'
+  form.elements.failure.replaceChildren(new Option('Select a category',''),...s.failures.map(x=>new Option(x,x)))
+  draft = 'inspection.'+s.id
+  const old = JSON.parse(localStorage.getItem(draft) || '{}')
+  for (const [k,v] of Object.entries(old)) form.elements[k].value = v
+  if (old.uncertainty || old.provenance) $('details').open = true
+}
+form.oninput = () => {
+  localStorage.setItem(draft,JSON.stringify(Object.fromEntries(new FormData(form))))
+  $('#status').textContent = 'Draft saved in this browser'
+}
+form.onsubmit = async e => {
+  e.preventDefault()
+  const data = Object.fromEntries(new FormData(form))
+  if (!data.evidence.trim()) return $('#status').textContent = 'Enter observable evidence.'
+  $('form button').disabled = true
+  try {
+    const s = await request('/save',{...data,score:Number(data.score),id:$('#uid').textContent})
+    localStorage.removeItem(draft)
+    render(s)
+    window.scrollTo(0,0)
+  } catch { $('#status').textContent = 'Could not confirm save. Reload to check progress.' }
+  finally { $('form button').disabled = false }
+}
+$('#replay').onclick = () => {video.currentTime=0;video.play()}
+$('#compare').onclick = async () => {
+  try { $('pre').textContent = (await request('/compare',{})).report }
+  catch { $('#err').textContent = 'Comparison unavailable. Reload to check progress.' }
+}
+request('/state').then(render).catch(()=>$('#err').textContent='Could not load review. Check the local server.')
+</script>
+</html>
